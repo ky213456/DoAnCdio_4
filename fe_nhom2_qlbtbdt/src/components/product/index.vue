@@ -244,6 +244,12 @@
           </div>
         </div>
 
+        <PcCompatibility
+          v-if="isMotherboard"
+          :key="product.id"
+          :motherboard="product"
+        />
+
         <!-- KHỐI DƯỚI: TABS MÔ TẢ / THÔNG SỐ KỸ THUẬT / ĐÁNH GIÁ BÌNH LUẬN -->
         <div class="card border-0 shadow-sm rounded-4 overflow-hidden bg-white mb-5">
           <div class="d-flex border-bottom bg-light px-4 pt-3 gap-3 overflow-x-auto">
@@ -404,9 +410,11 @@
 <script>
 import axios from 'axios';
 import { apiUrl } from '@/utils/api';
+import PcCompatibility from '@/components/pc-builder/index.vue';
 
 export default {
   name: 'ProductDetailView',
+  components: { PcCompatibility },
   data() {
     return {
       product: null,
@@ -429,6 +437,9 @@ export default {
     };
   },
   computed: {
+    isMotherboard() {
+      return this.product?.category?.slug === 'bo-mach-chu';
+    },
     galleryImages() {
       if (!this.product) return [];
       const urls = [];
@@ -463,8 +474,8 @@ export default {
       if (!this.product || !this.product.specification) return [];
       const sp = this.product.specification;
       const labels = {
-        cpu: 'Bộ vi xử lý (CPU)',
-        ram: 'Bộ nhớ RAM',
+        cpu: this.isMotherboard ? 'Dòng CPU hỗ trợ' : 'Bộ vi xử lý (CPU)',
+        ram: this.isMotherboard ? 'Khe RAM hỗ trợ' : 'Bộ nhớ RAM',
         o_cung: 'Ổ cứng lưu trữ',
         card_do_hoa: 'Card đồ họa (GPU)',
         man_hinh: 'Kích thước màn hình',
@@ -472,7 +483,7 @@ export default {
         tan_so_quet: 'Tần số quét',
         pin: 'Dung lượng Pin',
         trong_luong: 'Trọng lượng',
-        cong_ket_noi: 'Cổng kết nối',
+        cong_ket_noi: this.isMotherboard ? 'Socket CPU' : 'Cổng kết nối',
         he_dieu_hanh: 'Hệ điều hành'
       };
       const rows = [];
@@ -484,7 +495,14 @@ export default {
           const extra = typeof sp.thong_so_them === 'string' ? JSON.parse(sp.thong_so_them) : sp.thong_so_them;
           if (extra && typeof extra === 'object') {
             Object.entries(extra).forEach(([ek, ev]) => {
-              if (ev) rows.push({ label: ek.replace(/_/g, ' ').toUpperCase(), value: ev });
+              if (!ev) return;
+              if (ek === 'nguon_tham_khao_w') {
+                rows.push({ label: 'Công suất nguồn cho cấu hình mẫu', value: `${ev} W` });
+              } else if (ek === 'hang_cpu_ho_tro') {
+                rows.push({ label: 'Hãng CPU hỗ trợ', value: ev });
+              } else {
+                rows.push({ label: ek.replace(/_/g, ' ').toUpperCase(), value: ev });
+              }
             });
           }
         } catch (e) {}
