@@ -34,6 +34,8 @@ class DatabaseSeeder extends Seeder
             HinhAnhSanPhamSeeder::class,
             ThongSoKyThuatSeeder::class,
             BienTheSanPhamSeeder::class,
+            BoMachChuSeeder::class,
+            RamDdr4Seeder::class,
 
             // 4. Nhóm Khuyến mãi & Bán hàng
             MaGiamGiaSeeder::class,

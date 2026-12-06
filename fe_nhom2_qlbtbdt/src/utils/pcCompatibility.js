@@ -14,16 +14,18 @@ export function readMemoryType(value) {
   return types.size === 1 ? [...types][0] : ''
 }
 
-export function checkCompatibility({ cpuSocket, boardSocket, ramType, boardRamType, psuWatts, requiredWatts }) {
+export function checkCompatibility({ cpuSocket, boardSocket, cpuBrand, boardCpuBrand, ramType, boardRamType, psuWatts, requiredWatts }) {
   const cpu = readSocket(cpuSocket)
   const board = readSocket(boardSocket)
   const ram = readMemoryType(ramType)
   const boardRam = readMemoryType(boardRamType)
   const psu = Number(psuWatts)
   const required = Number(requiredWatts)
+  const brandMismatch = cpuBrand && boardCpuBrand &&
+    cpuBrand.trim().toLowerCase() !== boardCpuBrand.trim().toLowerCase()
 
   return {
-    socket: !cpu || !board ? 'unknown' : cpu === board ? 'match' : 'mismatch',
+    socket: brandMismatch || (cpu && board && cpu !== board) ? 'mismatch' : cpu && board ? 'match' : 'unknown',
     memory: !ram || !boardRam ? 'unknown' : ram === boardRam ? 'match' : 'mismatch',
     power: !Number.isFinite(psu) || !Number.isFinite(required) || psu <= 0 || required <= 0
       ? 'unknown'
