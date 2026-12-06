@@ -55,6 +55,9 @@
           <i class="bi bi-cart-check-fill me-2 text-primary"></i>
           GIỎ HÀNG CỦA BẠN ({{ cartItems.length }} THIẾT BỊ)
         </h1>
+        <router-link to="/build-pc" class="d-inline-block mb-2">
+          Kiểm tra tương thích linh kiện
+        </router-link>
         <p class="cart-page-subtitle">
           Vui lòng kiểm tra lại cấu hình biến thể (RAM/SSD), số lượng và áp dụng voucher ưu đãi trước khi đặt hàng.
         </p>

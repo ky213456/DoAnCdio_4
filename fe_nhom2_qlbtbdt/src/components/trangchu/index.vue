@@ -270,7 +270,7 @@
           <div
             class="sub-banner-card sub-card-pc"
             style="background-image: url('https://images.unsplash.com/photo-1587202372634-32705e3bf49c?auto=format&fit=crop&w=600&q=80'); cursor: pointer;"
-            @click="openAiBuildPc"
+            @click="openPcBuilder"
           >
             <div class="sub-banner-overlay"></div>
             <div class="sub-banner-content">
@@ -280,7 +280,7 @@
                 {{ t('subPcDesc1') }}<br />
                 {{ t('subPcDesc2') }}
               </p>
-              <a href="javascript:void(0)" class="sub-link" @click.stop="openAiBuildPc">{{ t('viewDetails') }} <i class="bi bi-arrow-right ms-1"></i></a>
+              <router-link to="/build-pc" class="sub-link" @click.stop>{{ t('viewDetails') }} <i class="bi bi-arrow-right ms-1"></i></router-link>
             </div>
           </div>
 
@@ -1892,14 +1892,13 @@ export default {
       if (idx === 0) {
         this.$router.push('/catalog?category=laptop');
       } else if (idx === 1) {
-        this.openAiBuildPc();
+        this.openPcBuilder();
       } else {
         this.$router.push('/catalog?q=MacBook');
       }
     },
-    openAiBuildPc() {
-      this.isAiChatOpen = true;
-      this.sendAiMessage('Tư vấn giúp mình build PC Gaming kèm Card RTX và kiểm tra tương thích linh kiện');
+    openPcBuilder() {
+      this.$router.push('/build-pc');
     },
     handleToggleTheme() {
       toggleTheme();
