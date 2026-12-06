@@ -19,6 +19,12 @@ const clientRoutes = [
     meta: { title: 'Danh Mục Sản Phẩm - TechMart AI', layout: 'client' }
   },
   {
+    path: '/build-pc',
+    name: 'client-pc-builder',
+    component: () => import('@/components/pc-builder/index.vue'),
+    meta: { title: 'Kiểm tra tương thích linh kiện - TechMart AI', layout: 'client' }
+  },
+  {
     path: '/cart',
     name: 'client-cart',
     // Wireframe 07: Giao diện Giỏ hàng trực tuyến & Bảng chi tiết đơn hàng (Lê Quốc Khánh)
