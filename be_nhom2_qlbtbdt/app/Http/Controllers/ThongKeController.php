@@ -3,21 +3,42 @@
 namespace App\Http\Controllers;
 
 use App\Models\DonHang;
+use App\Models\DanhMuc;
 use App\Models\KhachHang;
 use App\Models\SanPham;
 use Illuminate\Http\Request;
 
 class ThongKeController extends Controller
 {
-    public function kpiDashboard()
+    public function kpiDashboard(Request $request)
     {
-        $tong_don_hang   = DonHang::count();
+        $counts = DonHang::groupBy('trang_thai_don_hang')
+            ->selectRaw('trang_thai_don_hang, COUNT(*) as total')
+            ->pluck('total', 'trang_thai_don_hang');
+        $tong_don_hang = $counts->sum();
         $tong_doanh_thu  = DonHang::where('trang_thai_thanh_toan', 'da_thanh_toan')
             ->orWhere('trang_thai_don_hang', 'giao_thanh_cong')
             ->sum('tong_thanh_toan');
 
         if ($tong_doanh_thu == 0) {
             $tong_doanh_thu = DonHang::sum('tong_thanh_toan') ?: 0;
+        }
+
+        if ($request->boolean('overview')) {
+            // The overview needs stock totals, not full variants, specs or order items.
+            $products = SanPham::select('id', 'ten_san_pham', 'danh_muc_id', 'gia_goc', 'gia_khuyen_mai', 'luot_xem')
+                ->withSum('variants as so_luong_ton', 'so_luong_ton')->latest('id')->get();
+            $orders = DonHang::whereIn('trang_thai_don_hang', ['cho_xac_nhan', 'da_xac_nhan', 'dang_xu_ly'])
+                ->latest('id')->limit(5)->get(['id', 'ma_don_hang', 'ho_ten_nguoi_nhan', 'so_dien_thoai_nhan',
+                    'tong_thanh_toan', 'phuong_thuc_thanh_toan', 'trang_thai_don_hang']);
+            return response()->json(['status' => true, 'data' => [
+                'tong_doanh_thu' => $tong_doanh_thu,
+                'tong_don_hang' => $tong_don_hang,
+                'pending' => (int) $counts->get('cho_xac_nhan', 0),
+                'orders' => $orders,
+                'products' => $products,
+                'categories' => DanhMuc::orderBy('thu_tu')->latest('id')->limit(4)->get(['id', 'ten_danh_muc']),
+            ]]);
         }
 
         $tong_khach_hang = KhachHang::where('vai_tro', 'customer')->count();
@@ -28,12 +49,12 @@ class ThongKeController extends Controller
 
         // Thống kê phân bổ theo trạng thái đơn hàng
         $don_theo_trang_thai = [
-            'cho_xac_nhan'    => DonHang::where('trang_thai_don_hang', 'cho_xac_nhan')->count(),
-            'da_xac_nhan'     => DonHang::where('trang_thai_don_hang', 'da_xac_nhan')->count(),
-            'dang_dong_goi'   => DonHang::where('trang_thai_don_hang', 'dang_dong_goi')->count(),
-            'dang_giao'       => DonHang::where('trang_thai_don_hang', 'dang_giao')->count(),
-            'giao_thanh_cong' => DonHang::where('trang_thai_don_hang', 'giao_thanh_cong')->count(),
-            'da_huy'          => DonHang::where('trang_thai_don_hang', 'da_huy')->count(),
+            'cho_xac_nhan'    => (int) $counts->get('cho_xac_nhan', 0),
+            'da_xac_nhan'     => (int) $counts->get('da_xac_nhan', 0),
+            'dang_dong_goi'   => (int) $counts->get('dang_dong_goi', 0),
+            'dang_giao'       => (int) $counts->get('dang_giao', 0),
+            'giao_thanh_cong' => (int) $counts->get('giao_thanh_cong', 0),
+            'da_huy'          => (int) $counts->get('da_huy', 0),
         ];
 
         // Đơn hàng gần nhất kèm thông tin khách hàng

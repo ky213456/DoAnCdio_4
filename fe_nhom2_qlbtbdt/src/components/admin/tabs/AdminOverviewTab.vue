@@ -46,7 +46,7 @@
             <span class="ea-kpi-label">ĐƠN HÀNG MỚI</span>
             <span class="ea-icon-box bg-info-subtle text-info"><i class="bi bi-cart-check"></i></span>
           </div>
-          <div class="fs-4 fw-bold text-dark mb-2">{{ orders.length }} đơn</div>
+          <div class="fs-4 fw-bold text-dark mb-2">{{ kpi.tong_don_hang ?? orders.length }} đơn</div>
           <div class="d-flex align-items-center justify-content-between small">
             <span class="text-success fw-semibold">+8.2%</span>
             <span class="badge bg-danger-subtle text-danger rounded-pill px-2">
@@ -246,7 +246,7 @@ export default {
   },
   computed: {
     pendingOrdersCount() {
-      return this.orders.filter(o => o.trang_thai_don_hang === 'cho_xac_nhan').length;
+      return this.kpi.pending ?? this.orders.filter(o => o.trang_thai_don_hang === 'cho_xac_nhan').length;
     },
     urgentOrders() {
       return this.orders.filter(o => ['cho_xac_nhan', 'da_xac_nhan', 'dang_xu_ly'].includes(o.trang_thai_don_hang)).slice(0, 5);

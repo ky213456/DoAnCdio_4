@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Voucher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class VoucherController extends Controller
 {
@@ -24,12 +25,13 @@ class VoucherController extends Controller
             'ma_code'       => 'required|string|max:50|unique:ma_giam_gia,ma_code',
             'tieu_de'       => 'required|string|max:255',
             'loai_giam_gia' => 'required|in:percent,fixed',
-            'gia_tri_giam'  => 'required|numeric|min:1',
+            'gia_tri_giam'  => ['required', 'numeric', 'min:1', Rule::when($request->input('loai_giam_gia') === 'percent', ['max:100'])],
             'so_luong'      => 'required|integer|min:1',
         ], [
             'ma_code.required' => 'Vui lòng nhập mã Voucher',
             'ma_code.unique'   => 'Mã Voucher này đã tồn tại',
             'tieu_de.required' => 'Vui lòng nhập tiêu đề chương trình',
+            'gia_tri_giam.max' => 'Voucher phần trăm không được vượt quá 100%',
         ]);
 
         if ($validator->fails()) {
@@ -68,8 +70,10 @@ class VoucherController extends Controller
             'ma_code'       => 'required|string|max:50|unique:ma_giam_gia,ma_code,' . $voucher->id,
             'tieu_de'       => 'required|string|max:255',
             'loai_giam_gia' => 'required|in:percent,fixed',
-            'gia_tri_giam'  => 'required|numeric|min:1',
+            'gia_tri_giam'  => ['required', 'numeric', 'min:1', Rule::when($request->input('loai_giam_gia') === 'percent', ['max:100'])],
             'so_luong'      => 'required|integer|min:1',
+        ], [
+            'gia_tri_giam.max' => 'Voucher phần trăm không được vượt quá 100%',
         ]);
 
         if ($validator->fails()) {

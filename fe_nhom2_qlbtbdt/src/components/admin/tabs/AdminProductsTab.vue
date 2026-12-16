@@ -290,8 +290,17 @@
               <input type="number" v-model.number="prodForm.gia_khuyen_mai" class="form-control form-control-sm" />
             </div>
             <div class="col-md-4">
-              <label class="form-label small fw-semibold">Tồn kho ban đầu</label>
-              <input type="number" v-model.number="prodForm.so_luong_ton" class="form-control form-control-sm" />
+              <label class="form-label small fw-semibold">{{ prodForm.id ? 'Tồn thực' : 'Tồn kho ban đầu' }}</label>
+              <input v-if="variantStocks.length < 2" type="number" min="0" max="2147483647" step="1" required
+                v-model.number="prodForm.so_luong_ton" class="form-control form-control-sm" />
+              <output v-else class="form-control form-control-sm bg-light">{{ variantStocks.reduce((n, v) => n + Number(v.quantity), 0) }} chiếc</output>
+            </div>
+          </div>
+          <div v-if="variantStocks.length > 1" class="row g-2 mb-2">
+            <div v-for="v in variantStocks" :key="v.id" class="col-md-6">
+              <label class="form-label small fw-semibold" :for="'stock-' + v.id">{{ v.name }} ({{ v.sku }})</label>
+              <input :id="'stock-' + v.id" type="number" min="0" max="2147483647" step="1" required
+                class="form-control form-control-sm" v-model.number="v.quantity" />
             </div>
           </div>
           <div class="row g-2 mb-2">
@@ -306,7 +315,10 @@
           </div>
           <div class="mb-2">
             <label class="form-label small fw-semibold">Link ảnh chính</label>
-            <input v-model="prodForm.anh_chinh" class="form-control form-control-sm" placeholder="https://..." />
+            <input v-model.trim="prodForm.anh_chinh" :disabled="!!imageFile" class="form-control form-control-sm" placeholder="https://..." />
+            <label class="form-label small mt-2">Hoặc chọn ảnh từ máy (tối đa 5 MB)</label>
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="form-control form-control-sm"
+              @change="imageFile = $event.target.files[0] || null" />
           </div>
           <div class="mb-3">
             <label class="form-label small fw-semibold">Mô tả ngắn</label>
@@ -314,7 +326,8 @@
           </div>
           <div class="d-flex justify-content-end gap-2">
             <button type="button" class="btn btn-light btn-sm" @click="showProdModal = false">Hủy</button>
-            <button type="submit" class="btn btn-primary btn-sm px-4 fw-bold">Lưu sản phẩm</button>
+            <span v-if="productError" class="text-danger small me-auto" role="alert">{{ productError }}</span>
+            <button type="submit" :disabled="savingProduct" class="btn btn-primary btn-sm px-4 fw-bold">{{ savingProduct ? 'Đang lưu…' : 'Lưu sản phẩm' }}</button>
           </div>
         </form>
       </div>
@@ -385,7 +398,11 @@ export default {
       filterStatus: '',
       selectedInspectProduct: null,
       showProdModal: false,
+      productError: '',
+      savingProduct: false,
+      imageFile: null,
       prodForm: {},
+      variantStocks: [],
       showCatModal: false,
       catForm: {},
       showBrandModal: false,
@@ -439,6 +456,12 @@ export default {
       return Number(p.so_luong_ton || 0);
     },
     openProductModal(p) {
+      this.variantStocks = (p?.variants || []).map(v => ({
+        id: v.id, name: v.ten_bien_the, sku: v.sku,
+        original: Number(v.so_luong_ton), quantity: Number(v.so_luong_ton)
+      }));
+      this.productError = '';
+      this.imageFile = null;
       if (p) {
         this.prodForm = {
           id: p.id,
@@ -466,11 +489,41 @@ export default {
     },
     async saveProduct() {
       const endpoint = this.prodForm.id ? '/admin/san-pham/update' : '/admin/san-pham/add-data';
-      const res = await axios.post(apiUrl(endpoint), this.prodForm);
-      if (res.data?.status) {
+      if (this.savingProduct) return;
+      this.savingProduct = true;
+      this.productError = '';
+      try {
+        const payload = { ...this.prodForm };
+        if (payload.id && this.variantStocks.length) {
+          if (this.variantStocks.length === 1) this.variantStocks[0].quantity = payload.so_luong_ton;
+          delete payload.so_luong_ton;
+          const changed = this.variantStocks.filter(v => v.quantity !== v.original);
+          if (changed.length) payload.variant_stocks = changed.map(v => ({
+            id: v.id, so_luong_ton: v.quantity, original: v.original
+          }));
+        } else if (payload.id && payload.so_luong_ton === 0) {
+          delete payload.so_luong_ton;
+        }
+        if (this.imageFile) {
+          if (this.imageFile.size > 5 * 1024 * 1024) throw new Error('Ảnh vượt quá 5 MB.');
+          payload.anh_chinh = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Không đọc được ảnh.'));
+            reader.readAsDataURL(this.imageFile);
+          });
+        }
+        const res = await axios.post(apiUrl(endpoint), payload);
+        if (!res.data?.status) throw new Error(res.data?.message || 'Không thể lưu sản phẩm.');
         this.$emit('notify', res.data.message);
         this.showProdModal = false;
         this.$emit('refresh');
+      } catch (err) {
+        this.productError = err.response?.status === 422 ? err.response.data.message
+          : err.response?.status === 413 ? 'Dung lượng ảnh quá lớn.'
+          : err.isAxiosError ? 'Không lưu được sản phẩm. Kiểm tra kết nối và thử lại.' : err.message;
+      } finally {
+        this.savingProduct = false;
       }
     },
     async toggleProductStatus(p) {

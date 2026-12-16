@@ -1,4 +1,4 @@
-<template>
+ <template>
   <div class="checkout-page-wrapper">
     <!-- ========================================== -->
     <!-- ❶ HEADER TRANG THANH TOÁN (TOPBAR & STEPS) -->
@@ -164,7 +164,7 @@
               <button
                 type="button"
                 class="btn-gps-locate"
-                @click="getCurrentLocation"
+                @click="$refs.delivery.locate()"
                 :disabled="isLocatingGps"
                 title="Tự động tìm vị trí qua định vị vệ tinh GPS"
               >
@@ -242,7 +242,7 @@
                     <input
                       type="text"
                       v-model="addressForm.street"
-                      @input="updateCombinedAddress"
+                      @keydown.enter.prevent="$refs.delivery.search()"
                       placeholder="Ví dụ: Số 254 Nguyễn Văn Linh, Tòa A Tầng 5"
                       class="form-control-custom"
                       :class="{ 'is-invalid': formErrors.street }"
@@ -252,45 +252,10 @@
                 </div>
               </div>
 
-              <!-- Thanh tìm kiếm địa danh trên bản đồ -->
-              <div class="map-search-bar mb-2">
-                <div class="input-group">
-                  <span class="input-group-text bg-white border-end-0">
-                    <i class="bi bi-search text-muted"></i>
-                  </span>
-                  <input
-                    type="text"
-                    v-model="mapSearchQuery"
-                    @keyup.enter="searchPlaceOnMap"
-                    placeholder="Tìm kiếm địa điểm nhanh (ví dụ: Đại học Duy Tân, Chợ Cồn, Sân bay Đà Nẵng...)"
-                    class="form-control border-start-0 ps-0 shadow-none"
-                  />
-                  <button
-                    class="btn btn-outline-primary px-3"
-                    type="button"
-                    @click="searchPlaceOnMap"
-                    :disabled="isSearchingMap"
-                  >
-                    <i class="bi bi-pin-map-fill me-1"></i>
-                    {{ isSearchingMap ? 'Đang tìm...' : 'Ghim trên bản đồ' }}
-                  </button>
-                </div>
-              </div>
-
-              <!-- KHUNG BẢN ĐỒ TƯƠNG TÁC LEAFLET (Kiểu Map) -->
-              <div class="map-wrapper-box">
-                <div class="map-toolbar-badge">
-                  <span class="badge bg-dark bg-opacity-75 text-white">
-                    <i class="bi bi-info-circle me-1 text-warning"></i>
-                    Mẹo: Bấm chuột hoặc kéo thả ghim đỏ để chọn vị trí nhà bạn chính xác
-                  </span>
-                  <span class="badge bg-primary text-white ms-2" v-if="currentCoords">
-                    <i class="bi bi-geo"></i> {{ currentCoords.lat.toFixed(4) }}, {{ currentCoords.lng.toFixed(4) }}
-                  </span>
-                </div>
-                <!-- Container chứa bản đồ Leaflet -->
-                <div id="checkout-leaflet-map" class="interactive-leaflet-map"></div>
-              </div>
+              <DeliveryMap ref="delivery" :street="addressForm.street"
+                :area="[addressForm.wardName, addressForm.districtName, addressForm.provinceName].filter(Boolean)"
+                :province="provincesList.find(p => p.code == addressForm.provinceCode)"
+                @sync-area="syncArea" @apply="applyLocation" @locating="isLocatingGps = $event" />
 
               <!-- HỘP HIỂN THỊ ĐỊA CHỈ HOÀN CHỈNH TỔNG HỢP -->
               <div class="combined-address-card mt-3">
@@ -590,19 +555,11 @@
 
 <script>
 import axios from 'axios'
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
-import { loadProvinces, loadDistricts, loadWards, ALL_63_PROVINCES } from '@/data/vietnamAddress.js'
-
-// Khắc phục lỗi hiển thị icon marker của Leaflet trong Vite
-delete L.Icon.Default.prototype._getIconUrl
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png'
-})
+import DeliveryMap from './DeliveryMap.vue'
+import { loadProvinces, loadDistricts, loadWards } from '@/data/vietnamAddress.js'
 
 export default {
+  components: { DeliveryMap },
   name: 'TechMartCheckout',
   data() {
     return {
@@ -655,13 +612,7 @@ export default {
       voucherDiscount: 0,
       voucherAlert: '',
 
-      // Bản đồ Leaflet
-      mapInstance: null,
-      markerInstance: null,
-      currentCoords: { lat: 16.0544, lng: 108.2022 }, // Tọa độ Đà Nẵng mặc định
-      isLocatingGps: false,
-      mapSearchQuery: '',
-      isSearchingMap: false
+      isLocatingGps: false
     }
   },
   computed: {
@@ -691,13 +642,6 @@ export default {
     this.loadUserData()
     await this.loadCartItems()
     await this.initProvinces()
-    this.initLeafletMap()
-  },
-  beforeUnmount() {
-    if (this.mapInstance) {
-      this.mapInstance.remove()
-      this.mapInstance = null
-    }
   },
   methods: {
     // ==========================================
@@ -801,187 +745,87 @@ export default {
       this.addressForm.wardName = ''
       this.districtsList = []
       this.wardsList = []
-
-      const selected = this.provincesList.find(p => String(p.code) === String(this.addressForm.provinceCode))
-      if (selected) {
-        this.addressForm.provinceName = selected.name
-        this.districtsList = await loadDistricts(selected.code)
-        // Di chuyển bản đồ đến Tỉnh/Thành đã chọn
-        if (selected.lat && selected.lng) {
-          this.flyToLocation(selected.lat, selected.lng, 12, `Khu vực: ${selected.name}`)
-        }
-      }
+      this.districtsList = []
+      const code = this.addressForm.provinceCode
+      this.addressForm.provinceName = this.provincesList.find(p => p.code == code)?.name || ''
+      if (!code) return
+      const districts = await loadDistricts(code)
+      if (this.addressForm.provinceCode === code) this.districtsList = districts
     },
 
     async onDistrictChange() {
-      this.addressForm.wardCode = ''
-      this.addressForm.wardName = ''
+      const form = this.addressForm
+      form.wardCode = form.wardName = ''
       this.wardsList = []
-
-      const selected = this.districtsList.find(d => String(d.code) === String(this.addressForm.districtCode))
-      if (selected) {
-        this.addressForm.districtName = selected.name
-        this.wardsList = await loadWards(selected.code)
-        // Tự động tìm kiếm tọa độ quận trên bản đồ
-        this.searchPlaceOnMapQuietly(`${selected.name}, ${this.addressForm.provinceName}`)
-      }
+      const code = form.districtCode
+      form.districtName = this.districtsList.find(d => d.code == code)?.name || ''
+      if (!code) return
+      const wards = await loadWards(code)
+      if (form.districtCode === code) this.wardsList = wards
     },
 
     onWardChange() {
-      const selected = this.wardsList.find(w => String(w.code) === String(this.addressForm.wardCode))
-      if (selected) {
-        this.addressForm.wardName = selected.name
-        this.searchPlaceOnMapQuietly(`${selected.name}, ${this.addressForm.districtName}, ${this.addressForm.provinceName}`)
-      }
+      this.addressForm.wardName = this.wardsList.find(w => w.code == this.addressForm.wardCode)?.name || ''
     },
 
-    updateCombinedAddress() {
-      // Tự động tính toán lại fullShippingAddress
-    },
-
-    // ==========================================
-    // 3. KHỞI TẠO BẢN ĐỒ TƯƠNG TÁC LEAFLET
-    // ==========================================
-    initLeafletMap() {
-      this.$nextTick(() => {
-        const container = document.getElementById('checkout-leaflet-map')
-        if (!container || this.mapInstance) return
-
-        // Tọa độ khởi tạo: Đà Nẵng
-        const initLat = 16.0544
-        const initLng = 108.2022
-
-        this.mapInstance = L.map('checkout-leaflet-map', {
-          center: [initLat, initLng],
-          zoom: 13,
-          zoomControl: true
-        })
-
-        // Nguồn gạch bản đồ OpenStreetMap (Miễn phí, chuẩn xác)
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '© OpenStreetMap contributors'
-        }).addTo(this.mapInstance)
-
-        // Tạo Ghim vị trí (Marker) có thể kéo thả
-        this.markerInstance = L.marker([initLat, initLng], {
-          draggable: true
-        }).addTo(this.mapInstance)
-
-        this.markerInstance.bindPopup('<b>📍 Vị trí giao hàng TechMart</b><br>Kéo thả ghim để chọn vị trí chính xác nhất.').openPopup()
-
-        // Bắt sự kiện khi người dùng Kéo thả ghim
-        this.markerInstance.on('dragend', (e) => {
-          const position = e.target.getLatLng()
-          this.handleMapLocationSelected(position.lat, position.lng)
-        })
-
-        // Bắt sự kiện khi người dùng Click trực tiếp lên bản đồ
-        this.mapInstance.on('click', (e) => {
-          const { lat, lng } = e.latlng
-          this.markerInstance.setLatLng([lat, lng])
-          this.handleMapLocationSelected(lat, lng)
-        })
+    async syncArea(location, current, update, done) {
+      const form = this.addressForm
+      const street = form.street
+      const key = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replaceAll('đ', 'd').replace(/^(thanh pho|tinh|quan|huyen|phuong|thi xa|thi tran|xa)\s+/, '').trim()
+      const names = location.parts.map(key)
+      const province = this.provincesList.find(p => names.includes(key(p.name)))
+      if (!province) return done(false)
+      const districts = form.provinceCode === province.code && this.districtsList.length
+        ? this.districtsList : await loadDistricts(province.code)
+      if (!current() || form.street !== street) return
+      const district = districts.find(d => key(d.name) === key(location.district))
+        || districts.find(d => names.includes(key(d.name)))
+      const wards = district ? await loadWards(district.code) : []
+      if (!current() || form.street !== street) return
+      const locality = key(location.locality)
+      const ward = wards.find(w => key(w.name) === locality)
+        || wards.find(w => /^to dan pho /.test(locality) && locality.endsWith(' ' + key(w.name)))
+        || wards.find(w => location.parts.some(p => /^(phường|xã|thị trấn) /i.test(p) && key(p) === key(w.name)))
+      update(() => {
+        this.districtsList = districts
+        this.wardsList = wards
+        for (const [field, item] of Object.entries({ province, district, ward })) {
+          form[field + 'Code'] = item?.code || ''
+          form[field + 'Name'] = item?.name || ''
+          if (item) this.formErrors[field] = ''
+        }
+        this.formErrors.street = ''
       })
+      done(Boolean(ward))
     },
 
-    flyToLocation(lat, lng, zoom = 14, popupText = '') {
-      this.currentCoords = { lat, lng }
-      if (this.mapInstance && this.markerInstance) {
-        this.mapInstance.flyTo([lat, lng], zoom, { duration: 1.2 })
-        this.markerInstance.setLatLng([lat, lng])
-        if (popupText) {
-          this.markerInstance.setPopupContent(`<b>📍 Điểm giao hàng:</b><br>${popupText}`).openPopup()
-        }
-      }
-    },
-
-    // Xử lý khi chọn vị trí mới trên bản đồ (Reverse Geocoding)
-    async handleMapLocationSelected(lat, lng) {
-      this.currentCoords = { lat, lng }
+    async applyLocation(location, done) {
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`)
-        if (res.ok) {
-          const data = await res.json()
-          if (data && data.display_name) {
-            const shortName = data.name || data.address?.road || data.display_name.split(',')[0]
-            if (!this.addressForm.street) {
-              this.addressForm.street = shortName
-            }
-            this.markerInstance.setPopupContent(`<b>📍 Vị trí đã ghim:</b><br>${data.display_name}`).openPopup()
-          }
-        }
-      } catch (err) {
-        console.warn('Reverse geocoding không khả dụng:', err)
-      }
-    },
-
-    // Định vị vị trí hiện tại của thiết bị qua HTML5 Geolocation (GPS)
-    getCurrentLocation() {
-      if (!navigator.geolocation) {
-        alert('Trình duyệt của bạn không hỗ trợ định vị Geolocation.')
-        return
-      }
-
-      this.isLocatingGps = true
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const lat = position.coords.latitude
-          const lng = position.coords.longitude
-          this.isLocatingGps = false
-          this.flyToLocation(lat, lng, 16, 'Vị trí hiện tại của bạn (GPS)')
-          this.handleMapLocationSelected(lat, lng)
-        },
-        (error) => {
-          this.isLocatingGps = false
-          alert('Không thể lấy vị trí hiện tại: ' + (error.message || 'Vui lòng cho phép quyền truy cập vị trí.'))
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      )
-    },
-
-    // Tìm kiếm địa điểm trên bản đồ
-    async searchPlaceOnMap() {
-      const q = this.mapSearchQuery.trim()
-      if (!q) return
-
-      this.isSearchingMap = true
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q + ', Vietnam')}&limit=1`)
-        if (res.ok) {
-          const results = await res.json()
-          if (results && results.length > 0) {
-            const item = results[0]
-            const lat = parseFloat(item.lat)
-            const lon = parseFloat(item.lon)
-            this.flyToLocation(lat, lon, 15, item.display_name)
-            if (!this.addressForm.street) {
-              this.addressForm.street = q
-            }
-          } else {
-            alert('Không tìm thấy địa điểm trên bản đồ. Vui lòng nhập địa danh cụ thể hơn.')
-          }
-        }
-      } catch (e) {
-        console.error(e)
+        await this.fillAddress(location)
       } finally {
-        this.isSearchingMap = false
+        await this.$nextTick()
+        done()
       }
     },
 
-    async searchPlaceOnMapQuietly(query) {
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ', Vietnam')}&limit=1`)
-        if (res.ok) {
-          const results = await res.json()
-          if (results && results.length > 0) {
-            const item = results[0]
-            this.flyToLocation(parseFloat(item.lat), parseFloat(item.lon), 14, item.display_name)
-          }
-        }
-      } catch (e) {
-        // bỏ qua nếu lỗi mạng tìm kiếm ngầm
-      }
+    async fillAddress({ street, parts }) {
+      const normalize = value => value.toLowerCase().replace(/^(thành phố|tỉnh|quận|huyện|phường|thị xã|thị trấn|xã)\s+/i, '').trim()
+      const names = parts.map(normalize)
+      const match = list => list.find(item => names.includes(normalize(item.name)))
+      const form = this.addressForm
+      form.street = street
+      const province = match(this.provincesList)
+      form.provinceCode = province?.code || ''
+      await this.onProvinceChange()
+      if (!province || form.provinceCode !== province.code || form.districtCode) return
+      const district = match(this.districtsList)
+      if (!district) return
+      form.districtCode = district.code
+      await this.onDistrictChange()
+      if (form.districtCode !== district.code || form.wardCode) return
+      form.wardCode = match(this.wardsList)?.code || ''
+      this.onWardChange()
     },
 
     // ==========================================
@@ -1444,29 +1288,6 @@ export default {
 
 @keyframes spin {
   100% { transform: rotate(360deg); }
-}
-
-/* Map */
-.map-wrapper-box {
-  position: relative;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 2px solid #e2e8f0;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.05);
-}
-
-.map-toolbar-badge {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 500;
-  pointer-events: none;
-}
-
-.interactive-leaflet-map {
-  width: 100%;
-  height: 290px;
-  background: #e5e7eb;
 }
 
 /* Preview Address */

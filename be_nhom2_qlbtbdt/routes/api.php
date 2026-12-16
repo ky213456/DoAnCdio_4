@@ -16,6 +16,7 @@ use App\Http\Controllers\ThuongHieuController;
 use App\Http\Controllers\TrangChuController;
 use App\Http\Controllers\VoucherController;
 use App\Http\Controllers\YeuThichController;
+use App\Http\Middleware\RequireAdminAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -39,7 +40,7 @@ Route::prefix('')->group(function () {
 // ==========================================
 Route::prefix('')->group(function () {
     // CHECK TOKEN ADMIN
-    Route::group(['prefix' => '/admin'], function () {
+    Route::group(['prefix' => '/admin', 'middleware' => ['auth:sanctum', RequireAdminAccess::class]], function () {
         //Nhân viên & Phân quyền (UC10, UC11)
         Route::get('nhan-vien/get-data', [NhanVienController::class, 'getData']);
         Route::post('nhan-vien/add-data', [NhanVienController::class, 'addData']);
