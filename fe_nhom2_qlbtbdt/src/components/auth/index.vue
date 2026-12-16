@@ -363,6 +363,8 @@ export default {
           toast.success(this.alertMessage);
 
           // Lưu token & user info
+          localStorage.removeItem('admin_token');
+          localStorage.removeItem('admin_user');
           localStorage.setItem('customer_token', res.data.token);
           localStorage.setItem('customer_user', JSON.stringify(res.data.user));
           localStorage.setItem('user_id', res.data.user.id);

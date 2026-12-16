@@ -9,8 +9,11 @@ use Illuminate\Http\Request;
 
 class TrangChuController extends Controller
 {
-    public function getData()
+    public function getData(Request $request)
     {
+        if ($request->boolean('compact')) {
+            return $this->storefront();
+        }
         // 1. Danh mục nổi bật
         $danh_muc = DanhMuc::where('trang_thai', 1)->orderBy('thu_tu', 'asc')->get();
 
@@ -68,6 +71,33 @@ class TrangChuController extends Controller
             'data_sp_noi_bat'  => $san_pham_noi_bat,
             'list_san_pham'    => $tat_ca_san_pham,
         ]);
+    }
+
+    private function storefront()
+    {
+        $active = SanPham::join('thuong_hieu', 'san_pham.thuong_hieu_id', '=', 'thuong_hieu.id')
+            ->where('san_pham.trang_thai', 1);
+        $products = (clone $active)
+            ->leftJoin('danh_muc', 'san_pham.danh_muc_id', '=', 'danh_muc.id')
+            ->orderBy('san_pham.id')
+            ->get([
+                'san_pham.id', 'san_pham.danh_muc_id', 'san_pham.thuong_hieu_id',
+                'san_pham.ten_san_pham', 'san_pham.ma_san_pham', 'san_pham.anh_chinh',
+                'san_pham.gia_goc', 'san_pham.gia_khuyen_mai', 'san_pham.mo_ta_ngan',
+                'san_pham.thoi_gian_bao_hanh', 'san_pham.luot_xem',
+                'thuong_hieu.ten_thuong_hieu', 'danh_muc.ten_danh_muc',
+            ]);
+
+        // Mỗi sản phẩm chỉ xuất hiện một lần trong phản hồi.
+        return response()->json(['status' => true, 'data' => [
+            'tat_ca_san_pham' => $products,
+            'flash_ids' => (clone $active)->whereNotNull('san_pham.gia_khuyen_mai')
+                ->orderByRaw('FIELD(san_pham.danh_muc_id, 1, 7, 4, 8, 2, 5, 6)')
+                ->orderBy('san_pham.id')->limit(8)->pluck('san_pham.id'),
+            'featured_ids' => (clone $active)->where('san_pham.noi_bat', 1)
+                ->orderByRaw('FIELD(san_pham.danh_muc_id, 1, 4, 7, 8, 2, 6, 5)')
+                ->orderBy('san_pham.id')->limit(8)->pluck('san_pham.id'),
+        ]]);
     }
 
     // Function lấy tất cả sản phẩm

@@ -101,7 +101,7 @@ class KhachHangController extends Controller
             'ho_ten'        => 'required|string|max:100',
             'email'         => 'required|email|unique:nguoi_dung,email',
             'password'      => 'required|string|min:6',
-            'so_dien_thoai' => 'required|string|max:20|unique:nguoi_dung,so_dien_thoai',
+            'so_dien_thoai' => 'required|string|max:20|regex:/^\+?[0-9][0-9 ()-]*$/D|unique:nguoi_dung,so_dien_thoai',
             'dia_chi'       => 'nullable|string|max:255',
         ], [
             'ho_ten.required'        => 'Vui lòng nhập họ và tên',
@@ -112,6 +112,7 @@ class KhachHangController extends Controller
             'password.min'           => 'Mật khẩu phải chứa ít nhất 6 ký tự',
             'so_dien_thoai.required' => 'Vui lòng nhập số điện thoại',
             'so_dien_thoai.unique'   => 'Số điện thoại này đã được đăng ký',
+            'so_dien_thoai.regex'    => 'Số điện thoại không đúng định dạng',
         ]);
 
         if ($validator->fails()) {
@@ -416,12 +417,13 @@ class KhachHangController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ho_ten'        => 'required|string|max:100',
-            'so_dien_thoai' => 'nullable|string|max:20|unique:nguoi_dung,so_dien_thoai,' . $user->id,
+            'so_dien_thoai' => 'nullable|string|max:20|regex:/^\+?[0-9][0-9 ()-]*$/D|unique:nguoi_dung,so_dien_thoai,' . $user->id,
             'dia_chi'       => 'nullable|string|max:255',
             'anh_dai_dien'  => 'nullable|string|max:500',
         ], [
             'ho_ten.required'      => 'Vui lòng nhập họ và tên',
             'so_dien_thoai.unique' => 'Số điện thoại này đã được sử dụng bởi tài khoản khác',
+            'so_dien_thoai.regex'  => 'Số điện thoại không đúng định dạng',
         ]);
 
         if ($validator->fails()) {

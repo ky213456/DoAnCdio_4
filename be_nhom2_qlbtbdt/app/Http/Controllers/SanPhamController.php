@@ -7,6 +7,10 @@ use App\Models\ThongSoKyThuat;
 use App\Models\BienTheSanPham;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class SanPhamController extends Controller
 {
@@ -26,14 +30,50 @@ class SanPhamController extends Controller
         ]);
     }
 
+    private function saveWithImage(Request $request, callable $save)
+    {
+        $request->validate(['anh_chinh' => 'nullable|string']);
+        $image = trim((string) $request->input('anh_chinh'));
+        $path = null;
+        if (str_starts_with($image, 'data:')) {
+            $parts = explode(',', $image, 2);
+            $bytes = isset($parts[1]) && strlen($parts[1]) <= 6990508
+                ? base64_decode($parts[1], true) : false;
+            $type = $bytes ? (@getimagesizefromstring($bytes)[2] ?? null) : null;
+            $ext = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'][$type] ?? null;
+            if (!$ext || strlen($bytes) > 5 * 1024 * 1024) {
+                throw ValidationException::withMessages(['anh_chinh' => 'Ảnh phải là JPG, PNG, GIF hoặc WebP và tối đa 5 MB.']);
+            }
+            $path = 'products/' . Str::uuid() . '.' . $ext;
+            if (!Storage::disk('public')->put($path, $bytes)) {
+                throw ValidationException::withMessages(['anh_chinh' => 'Không lưu được ảnh sản phẩm.']);
+            }
+            $request->merge(['anh_chinh' => asset('storage/' . $path)]);
+        } elseif (mb_strlen($image) > 255) {
+            throw ValidationException::withMessages(['anh_chinh' => 'Link ảnh dài quá 255 ký tự. Vui lòng chọn tệp ảnh hoặc dùng link ngắn hơn.']);
+        }
+
+        try {
+            return DB::transaction($save);
+        } catch (\Throwable $error) {
+            if ($path) Storage::disk('public')->delete($path);
+            throw $error;
+        }
+    }
+
     public function addData(Request $request)
     {
         $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
             'ten_san_pham'   => 'required|string|max:255',
-            'danh_muc_id'    => 'required|integer',
-            'thuong_hieu_id' => 'required|integer',
+            'danh_muc_id'    => 'required|integer|exists:danh_muc,id',
+            'thuong_hieu_id' => 'required|integer|exists:thuong_hieu,id',
+            'ma_san_pham'    => 'nullable|string|max:46|unique:san_pham,ma_san_pham',
+            'so_luong_ton'   => 'nullable|integer|min:0',
+            'gia_khuyen_mai' => 'nullable|numeric|min:0',
             'gia_goc'        => 'required|numeric|min:1000',
         ], [
+            'ma_san_pham.unique' => 'Mã sản phẩm đã tồn tại. Vui lòng nhập mã khác.',
+            'ma_san_pham.max' => 'Mã sản phẩm tối đa 46 ký tự để tạo SKU mặc định.',
             'ten_san_pham.required' => 'Vui lòng nhập tên sản phẩm',
             'gia_goc.required'      => 'Vui lòng nhập giá bán niêm yết',
         ]);
@@ -42,49 +82,50 @@ class SanPhamController extends Controller
             return response()->json(['status' => false, 'message' => $validator->errors()->first()], 422);
         }
 
-        $sp = SanPham::create([
-            'danh_muc_id'        => (int) $request->danh_muc_id,
-            'thuong_hieu_id'     => (int) $request->thuong_hieu_id,
-            'ten_san_pham'       => trim($request->ten_san_pham),
-            'slug'               => \Illuminate\Support\Str::slug($request->ten_san_pham) . '-' . rand(100, 999),
-            'ma_san_pham'        => $request->ma_san_pham ?: ('SP-' . strtoupper(\Illuminate\Support\Str::random(6))),
-            'anh_chinh'          => $request->anh_chinh ?: 'https://via.placeholder.com/300',
-            'gia_goc'            => (float) $request->gia_goc,
-            'gia_khuyen_mai'     => $request->filled('gia_khuyen_mai') ? (float) $request->gia_khuyen_mai : null,
-            'thoi_gian_bao_hanh' => (int) ($request->thoi_gian_bao_hanh ?? 24),
-            'mo_ta_ngan'         => $request->mo_ta_ngan,
-            'noi_dung_chi_tiet'  => $request->noi_dung_chi_tiet,
-            'noi_bat'            => $request->boolean('noi_bat', false),
-            'trang_thai'         => $request->boolean('trang_thai', true),
-        ]);
+        return $this->saveWithImage($request, function () use ($request) {
+            $sp = SanPham::create([
+                'danh_muc_id'        => (int) $request->danh_muc_id,
+                'thuong_hieu_id'     => (int) $request->thuong_hieu_id,
+                'ten_san_pham'       => trim($request->ten_san_pham),
+                'slug'               => \Illuminate\Support\Str::slug($request->ten_san_pham) . '-' . rand(100, 999),
+                'ma_san_pham'        => $request->ma_san_pham ?: ('SP-' . strtoupper(\Illuminate\Support\Str::random(6))),
+                'anh_chinh'          => $request->anh_chinh ?: 'https://via.placeholder.com/300',
+                'gia_goc'            => (float) $request->gia_goc,
+                'gia_khuyen_mai'     => $request->filled('gia_khuyen_mai') ? (float) $request->gia_khuyen_mai : null,
+                'thoi_gian_bao_hanh' => (int) ($request->thoi_gian_bao_hanh ?? 24),
+                'mo_ta_ngan'         => $request->mo_ta_ngan,
+                'noi_dung_chi_tiet'  => $request->noi_dung_chi_tiet,
+                'noi_bat'            => $request->boolean('noi_bat', false),
+                'trang_thai'         => $request->boolean('trang_thai', true),
+            ]);
 
-        // Tạo biến thể mặc định
-        BienTheSanPham::create([
-            'san_pham_id'   => $sp->id,
-            'ten_bien_the'  => $request->ten_bien_the ?: 'Phiên bản tiêu chuẩn',
-            'ma_sku'        => $sp->ma_san_pham . '-STD',
-            'gia_ban'       => (float) ($sp->gia_khuyen_mai ?: $sp->gia_goc),
-            'gia_nhap'      => (float) ($request->gia_nhap ?? ($sp->gia_goc * 0.8)),
-            'so_luong_ton'  => (int) ($request->so_luong_ton ?? 10),
-            'trang_thai'    => true,
-        ]);
+            // Tạo biến thể mặc định
+            BienTheSanPham::create([
+                'san_pham_id'   => $sp->id,
+                'ten_bien_the'  => $request->ten_bien_the ?: 'Phiên bản tiêu chuẩn',
+                'sku'           => $sp->ma_san_pham . '-STD',
+                'gia_ban'       => (float) ($sp->gia_khuyen_mai ?: $sp->gia_goc),
+                'so_luong_ton'  => (int) ($request->so_luong_ton ?? 10),
+                'trang_thai'    => true,
+            ]);
 
-        // Tạo thông số kỹ thuật nếu có
-        ThongSoKyThuat::create([
-            'san_pham_id' => $sp->id,
-            'cpu'         => $request->cpu,
-            'ram'         => $request->ram,
-            'o_cung'      => $request->o_cung,
-            'card_do_hoa' => $request->card_do_hoa,
-            'man_hinh'    => $request->man_hinh,
-            'pin'         => $request->pin,
-        ]);
+            // Tạo thông số kỹ thuật nếu có
+            ThongSoKyThuat::create([
+                'san_pham_id' => $sp->id,
+                'cpu'         => $request->cpu,
+                'ram'         => $request->ram,
+                'o_cung'      => $request->o_cung,
+                'card_do_hoa' => $request->card_do_hoa,
+                'man_hinh'    => $request->man_hinh,
+                'pin'         => $request->pin,
+            ]);
 
-        return response()->json([
-            'status'  => true,
-            'message' => 'Thêm sản phẩm mới thành công!',
-            'data'    => $sp->load(['category', 'brand', 'variants', 'specification']),
-        ], 201);
+            return response()->json([
+                'status'  => true,
+                'message' => 'Thêm sản phẩm mới thành công!',
+                'data'    => $sp->load(['category', 'brand', 'variants', 'specification']),
+            ], 201);
+        });
     }
 
     public function update(Request $request)
@@ -94,30 +135,83 @@ class SanPhamController extends Controller
             return response()->json(['status' => false, 'message' => 'Không tìm thấy sản phẩm'], 404);
         }
 
-        $sp->update([
-            'danh_muc_id'        => $request->danh_muc_id ?: $sp->danh_muc_id,
-            'thuong_hieu_id'     => $request->thuong_hieu_id ?: $sp->thuong_hieu_id,
-            'ten_san_pham'       => $request->ten_san_pham ? trim($request->ten_san_pham) : $sp->ten_san_pham,
-            'ma_san_pham'        => $request->ma_san_pham ?: $sp->ma_san_pham,
-            'anh_chinh'          => $request->filled('anh_chinh') ? $request->anh_chinh : $sp->anh_chinh,
-            'gia_goc'            => $request->filled('gia_goc') ? (float) $request->gia_goc : $sp->gia_goc,
-            'gia_khuyen_mai'     => $request->filled('gia_khuyen_mai') ? (float) $request->gia_khuyen_mai : null,
-            'thoi_gian_bao_hanh' => $request->filled('thoi_gian_bao_hanh') ? (int) $request->thoi_gian_bao_hanh : $sp->thoi_gian_bao_hanh,
-            'mo_ta_ngan'         => $request->mo_ta_ngan ?? $sp->mo_ta_ngan,
+        $request->validate([
+            'ma_san_pham' => ['nullable', 'string', 'max:50', Rule::unique('san_pham', 'ma_san_pham')->ignore($sp)],
+            'so_luong_ton' => 'sometimes|required|integer|min:0|max:2147483647|prohibits:variant_stocks',
+            'variant_stocks' => 'sometimes|array|min:1',
+            'variant_stocks.*.id' => 'required|integer|distinct',
+            'variant_stocks.*.so_luong_ton' => 'required|integer|min:0|max:2147483647',
+            'variant_stocks.*.original' => 'sometimes|integer|min:0',
+        ], [
+            'ma_san_pham.unique' => 'Mã sản phẩm đã tồn tại.',
+            'so_luong_ton.min' => 'Tồn kho không được âm.',
+            'variant_stocks.*.so_luong_ton.min' => 'Tồn kho từng phiên bản không được âm.',
         ]);
 
-        // Cập nhật thông số kỹ thuật nếu truyền
-        $spec = ThongSoKyThuat::firstOrNew(['san_pham_id' => $sp->id]);
-        foreach (['cpu', 'ram', 'o_cung', 'card_do_hoa', 'man_hinh', 'pin'] as $f) {
-            if ($request->has($f)) $spec->$f = $request->input($f);
+        return $this->saveWithImage($request, function () use ($request, $sp) {
+            $sp->update([
+                'danh_muc_id'        => $request->danh_muc_id ?: $sp->danh_muc_id,
+                'thuong_hieu_id'     => $request->thuong_hieu_id ?: $sp->thuong_hieu_id,
+                'ten_san_pham'       => $request->ten_san_pham ? trim($request->ten_san_pham) : $sp->ten_san_pham,
+                'ma_san_pham'        => $request->ma_san_pham ?: $sp->ma_san_pham,
+                'anh_chinh'          => $request->filled('anh_chinh') ? $request->anh_chinh : $sp->anh_chinh,
+                'gia_goc'            => $request->filled('gia_goc') ? (float) $request->gia_goc : $sp->gia_goc,
+                'gia_khuyen_mai'     => $request->has('gia_khuyen_mai') ? $request->gia_khuyen_mai : $sp->gia_khuyen_mai,
+                'thoi_gian_bao_hanh' => $request->filled('thoi_gian_bao_hanh') ? (int) $request->thoi_gian_bao_hanh : $sp->thoi_gian_bao_hanh,
+                'mo_ta_ngan'         => $request->mo_ta_ngan ?? $sp->mo_ta_ngan,
+            ]);
+
+            if ($request->hasAny(['so_luong_ton', 'variant_stocks'])) {
+                $this->updateStock($sp, $request);
+            }
+
+            // Cập nhật thông số kỹ thuật nếu truyền
+            $spec = ThongSoKyThuat::firstOrNew(['san_pham_id' => $sp->id]);
+            foreach (['cpu', 'ram', 'o_cung', 'card_do_hoa', 'man_hinh', 'pin'] as $f) {
+                if ($request->has($f)) $spec->$f = $request->input($f);
+            }
+            $spec->save();
+
+            return response()->json([
+                'status'  => true,
+                'message' => 'Cập nhật sản phẩm thành công!',
+                'data'    => $sp->load(['category', 'brand', 'variants', 'specification']),
+            ]);
+        });
+    }
+
+    private function updateStock(SanPham $sp, Request $request): void
+    {
+        $variants = $sp->variants()->lockForUpdate()->get()->keyBy('id');
+        if ($request->has('so_luong_ton')) {
+            $quantity = $request->integer('so_luong_ton');
+            if ($variants->count() > 1) {
+                throw ValidationException::withMessages(['so_luong_ton' => 'Vui lòng nhập tồn kho cho từng phiên bản.']);
+            }
+            if ($variants->isEmpty()) {
+                if ($quantity > 0) {
+                    $sp->variants()->create([
+                        'sku' => 'SP-' . $sp->id . '-' . Str::upper(Str::random(8)),
+                        'ten_bien_the' => 'Phiên bản tiêu chuẩn',
+                        'gia_ban' => $sp->gia_goc,
+                        'gia_khuyen_mai' => $sp->gia_khuyen_mai,
+                        'so_luong_ton' => $quantity,
+                        'trang_thai' => true,
+                    ]);
+                }
+                return;
+            }
+            $variants->first()->update(['so_luong_ton' => $quantity]);
+            return;
         }
-        $spec->save();
 
-        return response()->json([
-            'status'  => true,
-            'message' => 'Cập nhật sản phẩm thành công!',
-            'data'    => $sp->load(['category', 'brand', 'variants', 'specification']),
-        ]);
+        foreach ($request->input('variant_stocks') as $change) {
+            $variant = $variants->get((int) $change['id']);
+            if (!$variant || (isset($change['original']) && (int) $change['original'] !== $variant->so_luong_ton)) {
+                throw ValidationException::withMessages(['variant_stocks' => 'Tồn kho đã thay đổi. Vui lòng làm mới danh sách và mở lại sản phẩm.']);
+            }
+            $variant->update(['so_luong_ton' => (int) $change['so_luong_ton']]);
+        }
     }
 
     public function destroy(Request $request)
@@ -188,8 +282,8 @@ class SanPhamController extends Controller
             ->where('trang_thai', 1);
 
         // 1. Tìm kiếm từ khóa (Search Keyword)
-        if ($request->filled('q')) {
-            $keyword = trim($request->input('q'));
+        if ($request->filled('q') || $request->filled('keyword')) {
+            $keyword = trim($request->filled('q') ? $request->input('q') : $request->input('keyword'));
             $query->where(function ($q) use ($keyword) {
                 $q->where('ten_san_pham', 'like', "%{$keyword}%")
                   ->orWhere('ma_san_pham', 'like', "%{$keyword}%")

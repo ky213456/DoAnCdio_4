@@ -60,12 +60,12 @@
       <div class="ea-sync-widget mt-auto">
         <div class="d-flex justify-content-between small fw-bold text-dark mb-1">
           <span>KHO DỮ LIỆU</span>
-          <span class="text-primary">100%</span>
+          <span class="text-primary">{{ loadedPercent }}%</span>
         </div>
         <div class="progress mb-2" style="height: 6px;">
-          <div class="progress-bar bg-primary" style="width: 100%"></div>
+          <div class="progress-bar bg-primary" :style="{ width: loadedPercent + '%' }"></div>
         </div>
-        <div class="text-muted" style="font-size: 11px;">Đồng bộ thời gian thực: MySQL 8.0 API</div>
+        <div class="text-muted" style="font-size: 11px;">{{ loadError ? 'Đồng bộ chưa hoàn tất' : loadedPercent === 100 ? 'Đã tải dữ liệu quản trị' : 'Đang tải dữ liệu…' }}</div>
       </div>
     </aside>
 
@@ -86,7 +86,7 @@
         </div>
 
         <div class="d-flex align-items-center gap-2">
-          <button class="btn btn-sm btn-outline-secondary bg-white" @click="loadAllAdminData" :disabled="isLoading">
+          <button class="btn btn-sm btn-outline-secondary bg-white" @click="loadTabData()" :disabled="isLoading">
             <i class="bi bi-arrow-clockwise me-1" :class="{ 'spin-anim': isLoading }"></i>
             {{ isLoading ? 'Đang tải...' : 'Làm mới' }}
           </button>
@@ -108,13 +108,18 @@
 
       <!-- Workspace Content -->
       <main class="ea-content">
+        <div v-if="loadError" class="alert alert-warning" role="alert">
+          {{ loadError }}
+          <button v-if="authError" type="button" class="btn btn-sm btn-outline-dark ms-2" @click="loginAgain">Đăng nhập lại</button>
+          <button v-else type="button" class="btn btn-sm btn-outline-dark ms-2" @click="loadTabData()" :disabled="isLoading">Thử lại</button>
+        </div>
         <AdminOverviewTab
           v-if="activeTab === 'overview'"
           :admin-name="adminName"
           :kpi="kpiData"
-          :orders="orders"
-          :products="products"
-          :categories="categories"
+          :orders="kpiData.orders || []"
+          :products="kpiData.products || []"
+          :categories="kpiData.categories || []"
           @switch-tab="switchTab"
           @export-report="notify('Đã xuất báo cáo doanh thu định dạng CSV!')"
         />
@@ -125,14 +130,14 @@
           :categories="categories"
           :brands="brands"
           :initial-sub-tab="activeSubTab"
-          @refresh="loadAllAdminData"
+          @refresh="loadTabData"
           @notify="notify"
         />
 
         <AdminOrdersTab
           v-else-if="activeTab === 'orders'"
           :orders="orders"
-          @refresh="loadAllAdminData"
+          @refresh="loadTabData"
           @notify="notify"
         />
 
@@ -141,7 +146,7 @@
           :customers="customers"
           :tickets="warrantyTickets"
           :initial-sub-tab="activeSubTab"
-          @refresh="loadAllAdminData"
+          @refresh="loadTabData"
           @notify="notify"
         />
 
@@ -150,7 +155,7 @@
           :vouchers="vouchers"
           :reviews="reviews"
           :initial-sub-tab="activeSubTab"
-          @refresh="loadAllAdminData"
+          @refresh="loadTabData"
           @notify="notify"
         />
 
@@ -158,12 +163,12 @@
           v-else-if="activeTab === 'staff'"
           :staff-list="staffList"
           :initial-sub-tab="activeSubTab"
-          @refresh="loadAllAdminData"
+          @refresh="loadTabData"
           @notify="notify"
         />
 
         <SerialWorkspace
-          v-else-if="activeTab === 'serial'"
+          ref="serial" v-else-if="activeTab === 'serial'"
           :embedded="true"
         />
       </main>
@@ -206,6 +211,12 @@ export default {
       activeSubTab: '',
       globalSearch: '',
       isLoading: false,
+      batch: null,
+      refreshedAt: {},
+      pendingCount: 0,
+      loadedPercent: 0,
+      loadError: '',
+      authError: false,
       currentUser: null,
       adminName: 'Quản trị viên',
       todayStr: new Date().toLocaleDateString('vi-VN'),
@@ -235,7 +246,7 @@ export default {
       return (this.adminName || 'AD').substring(0, 2).toUpperCase();
     },
     pendingOrdersCount() {
-      return this.orders.filter(o => o.trang_thai_don_hang === 'cho_xac_nhan').length;
+      return this.pendingCount;
     },
     roleDisplayName() {
       if (!this.currentUser) return 'Quản trị viên';
@@ -243,6 +254,9 @@ export default {
     }
   },
   watch: {
+    activeTab() {
+      this.loadTabData(false, true);
+    },
     '$route': {
       immediate: true,
       handler(to) {
@@ -258,12 +272,13 @@ export default {
   },
   created() {
     this.resolveAdminUser();
-    this.loadAllAdminData();
+    this.loadTabData();
   },
   mounted() {
     this.initRealtimeSync();
   },
   beforeUnmount() {
+    this.batch?.abort();
     if (this._pollTimer) clearInterval(this._pollTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this._bc) {
@@ -281,24 +296,24 @@ export default {
         if (typeof BroadcastChannel !== 'undefined') {
           this._bc = new BroadcastChannel('techmart_realtime');
           this._bc.onmessage = (ev) => {
-            if (ev.data?.type) this.loadAllAdminData(true);
+            if (ev.data?.type) this.loadTabData(true);
           };
         }
       } catch (e) {}
 
       this._storageHandler = (ev) => {
-        if (ev.key === 'techmart_realtime_ping') this.loadAllAdminData(true);
+        if (ev.key === 'techmart_realtime_ping') this.loadTabData(true);
       };
       window.addEventListener('storage', this._storageHandler);
 
       this._visHandler = () => {
-        if (!document.hidden) this.loadAllAdminData(true);
+        if (!document.hidden) this.loadTabData(true, true);
       };
       document.addEventListener('visibilitychange', this._visHandler);
 
       this._pollTimer = setInterval(() => {
-        if (!document.hidden) this.loadAllAdminData(true);
-      }, 5000);
+        if (!document.hidden) this.loadTabData(true);
+      }, 30000);
     },
     can(permCode) {
       return hasPermission(this.currentUser, permCode);
@@ -325,47 +340,95 @@ export default {
       };
       this.$router.push(routeMap[tab] || '/admin');
     },
-    async loadAllAdminData(silent = false) {
-      if (!silent) this.isLoading = true;
+    loginAgain() {
+      const redirect = this.$route.fullPath;
+      for (const key of ['admin_user', 'admin_token', 'customer_user', 'customer_token', 'user_id', 'user_name']) {
+        localStorage.removeItem(key);
+      }
+      window.dispatchEvent(new Event('auth-change'));
+      this.$router.replace({ path: '/login', query: { redirect } });
+    },
+    async loadTabData(silent = false, reuse = false) {
+      const tab = this.activeTab;
+      if (silent && this.batch) return;
+      this.batch?.abort();
+      this.batch = null;
+      this.isLoading = false;
+      if (!reuse) this.refreshedAt = {};
+      if (tab === 'serial' || Date.now() - this.refreshedAt[tab] < 15000) {
+        this.loadError = '';
+        this.loadedPercent = 100;
+        if (tab === 'serial' && !reuse && !silent) this.$refs.serial?.loadData(true);
+        return;
+      }
+      const batch = new AbortController();
+      this.batch = batch;
+      if (!silent) {
+        this.isLoading = true;
+        this.loadError = '';
+        this.loadedPercent = 0;
+      }
+      const fields = {
+        overview: ['kpiData'],
+        products: ['products', 'categories', 'brands'],
+        orders: ['orders'],
+        warranty: ['customers', 'warrantyTickets'],
+        vouchers: ['vouchers', 'reviews'],
+        staff: ['staffList']
+      };
+      const sources = [
+        ['kpiData', 'thong-ke/kpi-dashboard?overview=1', 'Thống kê'],
+        ['orders', 'don-hang/get-data', 'Đơn hàng'],
+        ['products', 'san-pham/get-data', 'Sản phẩm'],
+        ['categories', 'danh-muc/get-data', 'Danh mục'],
+        ['brands', 'thuong-hieu/get-data', 'Thương hiệu'],
+        ['customers', 'khach-hang/get-data', 'Khách hàng'],
+        ['staffList', 'nhan-vien/get-data', 'Nhân viên'],
+        ['vouchers', 'voucher/get-data', 'Voucher'],
+        ['reviews', 'danh-gia/get-data', 'Đánh giá'],
+        ['warrantyTickets', 'bao-hanh/get-data', 'Bảo hành']
+      ].filter(([field]) => fields[tab].includes(field));
+      let completed = 0;
       try {
-        const [kpiRes, ordRes, prodRes, catRes, brandRes, custRes, staffRes, vouchRes, revRes, warRes] = await Promise.allSettled([
-          axios.get(apiUrl('/admin/thong-ke/kpi-dashboard')),
-          axios.get(apiUrl('/admin/don-hang/get-data')),
-          axios.get(apiUrl('/admin/san-pham/get-data')),
-          axios.get(apiUrl('/admin/danh-muc/get-data')),
-          axios.get(apiUrl('/admin/thuong-hieu/get-data')),
-          axios.get(apiUrl('/admin/khach-hang/get-data')),
-          axios.get(apiUrl('/admin/nhan-vien/get-data')),
-          axios.get(apiUrl('/admin/voucher/get-data')),
-          axios.get(apiUrl('/admin/danh-gia/get-data')),
-          axios.get(apiUrl('/admin/bao-hanh/get-data'))
-        ]);
-
-        if (kpiRes.status === 'fulfilled' && kpiRes.value.data?.status) this.kpiData = kpiRes.value.data.data || kpiRes.value.data;
-        if (ordRes.status === 'fulfilled' && ordRes.value.data?.status) this.orders = ordRes.value.data.data || [];
-        if (prodRes.status === 'fulfilled' && prodRes.value.data?.status) this.products = prodRes.value.data.data || [];
-        if (catRes.status === 'fulfilled' && catRes.value.data?.status) this.categories = catRes.value.data.data || [];
-        if (brandRes.status === 'fulfilled' && brandRes.value.data?.status) this.brands = brandRes.value.data.data || [];
-        if (custRes.status === 'fulfilled' && custRes.value.data?.status) this.customers = custRes.value.data.data || [];
-        if (staffRes.status === 'fulfilled' && staffRes.value.data?.status) {
-          this.staffList = staffRes.value.data.data || [];
-          if (this.currentUser) {
+        const results = await Promise.allSettled(sources.map(async ([field, path]) => {
+          const { data } = await axios.get(apiUrl('/admin/' + path), { timeout: 15000, signal: batch.signal });
+          if (batch.signal.aborted) return;
+          if (!data?.status || (field !== 'kpiData' && !Array.isArray(data.data))) {
+            throw new Error('Dữ liệu không hợp lệ');
+          }
+          this[field] = data.data ?? data;
+          if (field === 'orders') this.pendingCount = this.orders.filter(o => o.trang_thai_don_hang === 'cho_xac_nhan').length;
+          if (field === 'kpiData') this.pendingCount = this.kpiData.pending ?? 0;
+          if (!silent) this.loadedPercent = Math.round(++completed * 100 / sources.length);
+          if (field === 'staffList' && this.currentUser) {
             const me = this.staffList.find(s => s.id === this.currentUser.id);
             if (me) {
               this.currentUser = { ...this.currentUser, vai_tro: me.vai_tro, quyen_han: me.quyen_han };
-              if (localStorage.getItem('admin_user')) {
-                localStorage.setItem('admin_user', JSON.stringify(this.currentUser));
-              }
+              if (localStorage.getItem('admin_user')) localStorage.setItem('admin_user', JSON.stringify(this.currentUser));
             }
           }
+        }));
+        if (batch.signal.aborted) return;
+        const failures = results.flatMap((r, i) => r.status === 'rejected'
+          ? [{ name: sources[i][2], code: r.reason?.response?.status }] : []);
+        this.loadedPercent = Math.round(100 * (sources.length - failures.length) / sources.length);
+        this.authError = failures.some(f => f.code === 401);
+        if (this.authError) {
+          this.loadError = 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại để tải dữ liệu.';
+        } else if (failures.length) {
+          const names = failures.map(f => f.name + (f.code ? ' (' + f.code + ')' : '')).join(', ');
+          this.loadError = failures.every(f => f.code === 403)
+            ? 'Tài khoản không có quyền truy cập các mục sau — ' + names
+            : 'Chưa tải được dữ liệu — ' + names + '. Kiểm tra kết nối API và thử lại.';
+        } else {
+          this.loadError = '';
+          this.refreshedAt[tab] = Date.now();
         }
-        if (vouchRes.status === 'fulfilled' && vouchRes.value.data?.status) this.vouchers = vouchRes.value.data.data || [];
-        if (revRes.status === 'fulfilled' && revRes.value.data?.status) this.reviews = revRes.value.data.data || [];
-        if (warRes.status === 'fulfilled' && warRes.value.data?.status) this.warrantyTickets = warRes.value.data.data || [];
-      } catch (e) {
-        console.error('Lỗi tải dữ liệu Admin:', e);
       } finally {
-        if (!silent) this.isLoading = false;
+        if (!batch.signal.aborted) {
+          this.batch = null;
+          this.isLoading = false;
+        }
       }
     },
     notify(msg) {

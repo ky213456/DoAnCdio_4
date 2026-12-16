@@ -209,7 +209,7 @@
     <!-- ========================================== -->
     <!-- ❽ - ❾ CALLOUT 8 - 9: HERO BANNER SECTION (SLIDER CÓ HÌNH ẢNH THỰC TẾ) -->
     <!-- ========================================== -->
-    <section class="hero-section main-width scroll-reveal">
+    <section class="hero-section main-width">
       <div class="hero-grid">
         <!-- ❽ Hero Banner Chính (Trái) với Slider & Hình Ảnh Đẹp -->
         <div class="hero-main-banner">
@@ -238,7 +238,7 @@
             <div class="banner-image-wrapper" :key="'img-wrap-' + currentHeroIndex">
               <!-- Khối thiết bị lơ lửng chuyển động nổi 3D -->
               <div class="floating-device-container">
-                <img :src="currentSlide.image" :alt="currentSlide.title" class="banner-product-img" />
+                <img fetchpriority="high" decoding="async" :src="currentSlide.image" :alt="currentSlide.title" class="banner-product-img" />
                 <div class="banner-img-glow"></div>
                 <div class="banner-floating-tag">
                   <i class="bi bi-cpu-fill text-warning me-1"></i> {{ currentSlide.tag }}
@@ -334,7 +334,7 @@
           <div v-for="(item, index) in list_flash_sale.slice(0, 8)" :key="item.id || index" class="product-card flash-card cursor-pointer" style="cursor: pointer;" @click="openDetailModal(item)">
             <div class="discount-badge"><i class="bi bi-fire me-1"></i>HOT SALE</div>
             <div class="product-img-box">
-              <img v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" @error="onImgError($event)" />
+              <img loading="lazy" decoding="async" v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" @error="onImgError($event)" />
               <div v-else class="img-mock-box">
                 <i class="bi bi-laptop fs-1 text-primary"></i>
                 <span class="img-placeholder">TechMart 360</span>
@@ -518,7 +518,7 @@
 
             <!-- Khung hình ảnh sản phẩm & icon đồ họa -->
             <div class="card-visual-box cursor-pointer" @click="goToProductDetail(item.id)">
-              <img v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" class="showcase-img" @error="onImgError($event)" />
+              <img loading="lazy" decoding="async" v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" class="showcase-img" @error="onImgError($event)" />
               <div v-else class="img-mock-box">
                 <i class="bi bi-laptop fs-1 text-primary"></i>
                 <span class="img-placeholder">TechMart 360</span>
@@ -754,7 +754,7 @@
             <i class="bi bi-patch-check-fill me-1 text-primary"></i>{{ item.ten_thuong_hieu || item.ten_danh_muc || 'Chính hãng' }}
           </div>
           <div class="product-img-box cursor-pointer" @click="openDetailModal(item)">
-            <img v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" @error="onImgError($event)" />
+            <img loading="lazy" decoding="async" v-if="item.anh_chinh" :src="item.anh_chinh" :alt="item.ten_san_pham" @error="onImgError($event)" />
             <div v-else class="img-mock-box">
               <i class="bi bi-cpu fs-1 text-primary"></i>
               <span class="img-placeholder">TechMart 360</span>
@@ -1587,6 +1587,9 @@ import { isDark, toggleTheme } from '../../utils/theme'
 import { toast, confirmDialog } from '../../utils/notify'
 import { currentLang, setLang, t as translate } from '../../utils/i18n'
 
+// Only public catalog data is reused across visits. Always refresh prices in the background.
+let catalogCache = null
+
 export default {
   data() {
     return {
@@ -1595,8 +1598,7 @@ export default {
       list_san_pham: [],
       list_all_san_pham: [],
       isExpandedAll: false,
-      list_danh_muc: [],
-      list_thuong_hieu: [],
+      historyRequested: false,
 
       // Hero Slider State (Các Slide Quảng Bá với Hình Ảnh Thực Tế Chất Lượng Cao)
       currentHeroIndex: 0,
@@ -1859,21 +1861,27 @@ export default {
       return source.slice(0, 8);
     }
   },
+  watch: {
+    isAiChatOpen(open) {
+      if (open && !this.historyRequested) this.loadAiChatHistory();
+    }
+  },
   mounted() {
     this.checkCurrentUser();
     window.addEventListener('auth-change', this.checkCurrentUser);
     this.loadData();
-    this.loadAllSanPham();
-    this.fetchCartData();
-    this.loadAiChatHistory();
+    if (this.currentUser || localStorage.getItem('techmart_session_id') || localStorage.getItem('user_id')) {
+      this.fetchCartData();
+    }
     this.loadWishlistIds();
-    this.loadCompareStorage();
     this.startTimer();
     this.startHeroSlider();
     window.addEventListener('scroll', this.handleScroll, { passive: true });
     this.initScrollReveal();
   },
   beforeUnmount() {
+    this.catalogRequest?.abort();
+    this.revealObserver?.disconnect();
     window.removeEventListener('auth-change', this.checkCurrentUser);
     if (this.timerInterval) clearInterval(this.timerInterval);
     if (this.heroSlideTimer) clearInterval(this.heroSlideTimer);
@@ -1904,7 +1912,8 @@ export default {
       toggleTheme();
     },
     onImgError(e) {
-      e.target.onerror = null;
+      if (e.target.dataset.fallback) return;
+      e.target.dataset.fallback = '1';
       e.target.src = 'https://cdn2.cellphones.com.vn/insecure/rs:fill:0:358/q:90/plain/https://cellphones.com.vn/media/catalog/product/t/e/text_ng_n_1__1_96_1_1_1_1.png';
     },
     checkCurrentUser() {
@@ -2279,41 +2288,44 @@ export default {
             entries.forEach((entry) => {
               if (entry.isIntersecting) {
                 entry.target.classList.add('is-revealed');
+                observer.unobserve(entry.target);
               }
             });
           },
           { threshold: 0.1, rootMargin: '0px 0px -40px 0px' }
         );
 
-        const targets = document.querySelectorAll('.scroll-reveal');
+        this.revealObserver = observer;
+        const targets = this.$el.querySelectorAll('.scroll-reveal');
         targets.forEach((target) => observer.observe(target));
       });
     },
-    loadData() {
-      axios
-        .get("http://127.0.0.1:8000/api/client/trang-chu/get-data")
-        .then((res) => {
-          this.list_flash_sale   = res.data.data_flash_sale || res.data.data?.flash_sale || [];
-          this.list_sp_noi_bat   = res.data.data_sp_noi_bat || res.data.data?.san_pham_noi_bat || [];
-          this.list_san_pham     = res.data.list_san_pham   || res.data.data?.tat_ca_san_pham || [];
-          this.list_danh_muc     = res.data.data_danh_muc   || res.data.data?.danh_muc || [];
-          this.list_thuong_hieu  = res.data.data_thuong_hieu || res.data.data?.thuong_hieu || [];
-          this.initScrollReveal();
-        })
-        .catch((err) => {
-          console.warn("Chưa khởi động backend Laravel hoặc chưa seed data:", err);
-        });
+    applyCatalog(data) {
+      const products = data.tat_ca_san_pham;
+      const byId = new Map(products.map(p => [p.id, p]));
+      const pick = ids => ids.map(id => byId.get(id)).filter(Boolean);
+      this.list_san_pham = products;
+      this.list_all_san_pham = products;
+      this.list_flash_sale = data.flash_ids ? pick(data.flash_ids) : data.flash_sale || [];
+      this.list_sp_noi_bat = data.featured_ids ? pick(data.featured_ids) : data.san_pham_noi_bat || [];
+      this.loadCompareStorage();
     },
-    loadAllSanPham() {
-      axios
-        .get("http://127.0.0.1:8000/api/client/trang-chu/get-tat-ca-san-pham")
-        .then((res) => {
-          this.list_all_san_pham = res.data.data || [];
-          this.initScrollReveal();
-        })
-        .catch((err) => {
-          console.warn("Chưa tải được tất cả sản phẩm:", err);
+    async loadData() {
+      const cached = catalogCache && Date.now() - catalogCache.time < 30000;
+      if (cached) this.applyCatalog(structuredClone(catalogCache.data));
+      this.catalogRequest = new AbortController();
+      try {
+        const { data } = await axios.get(apiUrl('client/trang-chu/get-data'), {
+          params: { compact: 1 }, signal: this.catalogRequest.signal, timeout: 12000
         });
+        if (!Array.isArray(data.data?.tat_ca_san_pham)) throw new Error('Invalid catalog');
+        catalogCache = { data: structuredClone(data.data), time: Date.now() };
+        this.applyCatalog(data.data);
+      } catch (err) {
+        if (!axios.isCancel(err)) toast.error(cached
+          ? 'Chưa cập nhật được giá mới. Đang hiển thị dữ liệu đã lưu.'
+          : 'Chưa tải được sản phẩm. Vui lòng kiểm tra kết nối và tải lại trang.');
+      }
     },
     startTimer() {
       this.timerInterval = setInterval(() => {
@@ -2354,12 +2366,14 @@ export default {
       return escaped;
     },
     async loadAiChatHistory() {
+      this.historyRequested = true;
+      const initial = this.aiMessages;
       const sessionId = this.getSessionId();
       try {
         const res = await axios.get('http://127.0.0.1:8000/api/client/chat-ai/history', {
           params: { session_id: sessionId }
         });
-        if (res.data && res.data.status && Array.isArray(res.data.messages) && res.data.messages.length > 0) {
+        if (initial === this.aiMessages && initial.length === 1 && res.data && res.data.status && Array.isArray(res.data.messages) && res.data.messages.length > 0) {
           this.aiMessages = [
             this.aiMessages[0],
             ...res.data.messages
@@ -2367,7 +2381,7 @@ export default {
           this.scrollToBottomAiChat();
         }
       } catch (e) {
-        // Giữ nguyên lời chào mặc định nếu chưa có lịch sử
+        this.historyRequested = false;
       }
     },
     async clearAiSession() {
